@@ -1,14 +1,24 @@
 #!/usr/bin/env python3
 """Regenerate the macOS launcher's PNG and ICNS resources on a Mac."""
-from pathlib import Path
+import math
 import shutil
 import subprocess
-import sys
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "dm" / "mac"))
-from pack_app import make_icns
+
+
+def render_iconset(source, iconset):
+    for points in (16, 32, 128, 256, 512):
+        for scale, suffix in ((1, ""), (2, "@2x")):
+            pixels = points * scale
+            # Snap the 100 px inset on the 1024 px canvas to a whole pixel at each resolution.
+            inset = math.floor(pixels * 100 / 1024 + 0.5)
+            artwork = str(pixels - 2 * inset)
+            target = iconset / f"icon_{points}x{points}{suffix}.png"
+            subprocess.run(["sips", "-z", artwork, artwork, "-p", str(pixels), str(pixels),
+                            source, "--out", target], check=True, stdout=subprocess.DEVNULL)
 
 
 def main():
@@ -16,14 +26,16 @@ def main():
     resources = gui / "Resources"
     appearances = ("Default", "Dark", "ClearLight", "ClearDark", "TintedLight", "TintedDark")
     with tempfile.TemporaryDirectory(dir=resources) as temp:
-        output = Path(temp)
+        iconset = Path(temp) / "AppIcon.iconset"
+        iconset.mkdir()
+        output = Path(temp) / "Resources"
+        output.mkdir()
         for appearance in appearances:
             source = gui / "Icons" / f"NxNative_Launcher-iOS-{appearance}-1024@1x.png"
             png = output / f"AppIcon-{appearance}.png"
-            # The full-bleed artwork sits inside a 100 px transparent margin on macOS.
-            subprocess.run(["sips", "-z", "824", "824", "-p", "1024", "1024",
-                            source, "--out", png], check=True)
-            make_icns(png, png.with_suffix(".icns"))
+            render_iconset(source, iconset)
+            shutil.copyfile(iconset / "icon_512x512@2x.png", png)
+            subprocess.run(["iconutil", "-c", "icns", iconset, "-o", png.with_suffix(".icns")], check=True)
 
         aliases = {"AppIcon": "Default", "AppIcon-Light": "Default", "AppIcon-Mono": "TintedDark"}
         for name, appearance in aliases.items():
